@@ -202,3 +202,12 @@ target_include_directories(pipeline_tests PRIVATE ${GTEST_INCLUDE_DIRS})
 target_link_libraries(pipeline_tests PRIVATE ur_client_library::urcl ${GTEST_LIBRARIES})
 gtest_add_tests(TARGET pipeline_tests
 )
+
+add_executable(packet_queue_tests test_packet_queue.cpp)
+target_compile_options(packet_queue_tests PRIVATE ${CXX17_FLAG})
+target_include_directories(packet_queue_tests PRIVATE ${GTEST_INCLUDE_DIRS})
+# The test controls the clock and the semaphore to reach the exact nanosecond.
+target_link_libraries(packet_queue_tests PRIVATE ur_client_library::urcl ${GTEST_LIBRARIES}
+                      -Wl,--wrap=clock_gettime -Wl,--wrap=sem_timedwait)
+gtest_add_tests(TARGET packet_queue_tests
+)
