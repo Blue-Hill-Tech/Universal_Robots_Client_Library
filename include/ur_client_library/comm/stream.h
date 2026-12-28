@@ -138,31 +138,32 @@ bool URStream<T>::read(uint8_t* buf, const size_t buf_len, size_t& total)
 {
   std::lock_guard<std::mutex> lock(read_mutex_);
 
-  bool initial = true;
-  uint8_t* buf_pos = buf;
-  size_t remainder = sizeof(typename T::HeaderType::_package_size_type);
-  size_t read = 0;
+  // A reconnect discards any bytes left over from the previous stream.
+  total = 0;
+  const size_t header_size = sizeof(typename T::HeaderType::_package_size_type);
+  if (buf_len < header_size)
+    return false;
 
-  while (remainder > 0 && TCPSocket::read(buf_pos, remainder, read))
+  size_t expected = header_size;
+  while (total < expected)
   {
+    size_t read = 0;
+    if (!TCPSocket::read(buf + total, expected - total, read))
+      return false;
     TCPSocket::setOptions(getSocketFD());
-    if (initial)
-    {
-      remainder = T::HeaderType::getPackageLength(buf);
-      if (remainder >= (buf_len - sizeof(typename T::HeaderType::_package_size_type)))
-      {
-        URCL_LOG_ERROR("Packet size %zd is larger than buffer %zu, discarding.", remainder, buf_len);
-        return false;
-      }
-      initial = false;
-    }
-
     total += read;
-    buf_pos += read;
-    remainder -= read;
-  }
+    // TCP may split even the length field across several reads.
+    if (total != header_size)
+      continue;
 
-  return remainder == 0;
+    expected = T::HeaderType::getPackageLength(buf);
+    if (expected <= header_size || expected > buf_len)
+    {
+      URCL_LOG_ERROR("Invalid packet size %zu for buffer %zu, discarding.", expected, buf_len);
+      return false;
+    }
+  }
+  return true;
 }
 }  // namespace comm
 }  // namespace urcl
