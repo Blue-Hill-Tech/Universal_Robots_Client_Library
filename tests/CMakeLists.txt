@@ -202,3 +202,13 @@ target_include_directories(pipeline_tests PRIVATE ${GTEST_INCLUDE_DIRS})
 target_link_libraries(pipeline_tests PRIVATE ur_client_library::urcl ${GTEST_LIBRARIES})
 gtest_add_tests(TARGET pipeline_tests
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Keep the clock and semaphore wrappers local to the timeout tests.
+  add_executable(packet_timeout_tests test_packet_timeout.cpp)
+  target_compile_options(packet_timeout_tests PRIVATE ${CXX17_FLAG})
+  target_include_directories(packet_timeout_tests PRIVATE ${GTEST_INCLUDE_DIRS})
+  target_link_libraries(packet_timeout_tests PRIVATE ur_client_library::urcl ${GTEST_LIBRARIES}
+                        -Wl,--wrap=clock_gettime -Wl,--wrap=sem_timedwait)
+  gtest_add_tests(TARGET packet_timeout_tests)
+endif()
