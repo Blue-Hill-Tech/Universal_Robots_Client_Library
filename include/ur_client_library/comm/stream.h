@@ -19,6 +19,7 @@
  */
 
 #pragma once
+#include <cerrno>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -144,12 +145,25 @@ bool URStream<T>::read(uint8_t* buf, const size_t buf_len, size_t& total)
   if (buf_len < header_size)
     return false;
 
+  const auto discard = [this]() {
+    std::lock_guard<std::mutex> writer(write_mutex_);
+    discardConnection();
+    return false;
+  };
   size_t expected = header_size;
   while (total < expected)
   {
     size_t read = 0;
     if (!TCPSocket::read(buf + total, expected - total, read))
-      return false;
+    {
+      if (getState() == SocketState::Connected && errno == EINTR)
+        continue;
+      // An idle receive timeout leaves framing intact. After even one
+      // byte, the next read can no longer start at a frame boundary.
+      if (!total && getState() == SocketState::Connected && (errno == EAGAIN || errno == EWOULDBLOCK))
+        return false;
+      return discard();
+    }
     TCPSocket::setOptions(getSocketFD());
     total += read;
     // TCP may split even the length field across several reads.
@@ -160,7 +174,7 @@ bool URStream<T>::read(uint8_t* buf, const size_t buf_len, size_t& total)
     if (expected <= header_size || expected > buf_len)
     {
       URCL_LOG_ERROR("Invalid packet size %zu for buffer %zu, discarding.", expected, buf_len);
-      return false;
+      return discard();
     }
   }
   return true;
