@@ -30,6 +30,7 @@
 
 #include <gtest/gtest.h>
 #include <condition_variable>
+#include <future>
 
 #include <ur_client_library/comm/stream.h>
 #include <ur_client_library/comm/tcp_server.h>
@@ -161,6 +162,56 @@ TEST_F(StreamTest, read_buffer_to_small)
   // When the buffer is to small read should return false and the written bytes should be larger thant the read
   EXPECT_FALSE(stream.read(buf, sizeof(buf), read));
   EXPECT_GT(written, read);
+  EXPECT_EQ(comm::SocketState::Disconnected, stream.getState());
+  EXPECT_EQ(-1, stream.getSocketFD());
+}
+
+TEST_F(StreamTest, partial_timeout_requires_a_new_connection)
+{
+  comm::URStream<rtde_interface::RTDEPackage> stream("127.0.0.1", 60003);
+  stream.setReceiveTimeout(timeval{ 0, 50000 });
+  ASSERT_TRUE(stream.connect());
+  ASSERT_TRUE(waitForConnectionCallback());
+  const uint8_t packet[] = { 0, 4, 0x55, 1 };
+  uint8_t buf[4] = {};
+  size_t read = 0;
+  size_t written = 0;
+  ASSERT_TRUE(server_->write(client_fd_, packet, 3, written));
+  EXPECT_FALSE(stream.read(buf, sizeof(buf), read));
+  EXPECT_EQ(3u, read);
+  EXPECT_EQ(comm::SocketState::Disconnected, stream.getState());
+  EXPECT_EQ(-1, stream.getSocketFD());
+  ASSERT_TRUE(stream.connect());
+  ASSERT_TRUE(waitForConnectionCallback());
+  ASSERT_TRUE(server_->write(client_fd_, packet, sizeof(packet), written));
+  ASSERT_TRUE(stream.read(buf, sizeof(buf), read));
+  EXPECT_EQ(sizeof(packet), read);
+  EXPECT_TRUE(std::equal(packet, packet + sizeof(packet), buf));
+}
+
+TEST_F(StreamTest, waits_for_split_length_and_discards_partial_packet_on_reconnect)
+{
+  comm::URStream<rtde_interface::RTDEPackage> stream("127.0.0.1", 60003);
+  const uint8_t packet[] = { 0, 4, 0x55, 1 };
+  uint8_t buf[32] = { 0, 1 };
+  size_t read = 0;
+  size_t written = 0;
+  ASSERT_TRUE(stream.connect());
+  ASSERT_TRUE(waitForConnectionCallback());
+  ASSERT_TRUE(server_->write(client_fd_, packet, 1, written));
+  auto receive = std::async(std::launch::async, [&] { return stream.read(buf, sizeof(buf), read); });
+  EXPECT_EQ(std::future_status::timeout, receive.wait_for(std::chrono::milliseconds(30)));
+  EXPECT_TRUE(server_->write(client_fd_, packet + 1, 2, written));
+  ::shutdown(client_fd_, SHUT_WR);
+  EXPECT_FALSE(receive.get());
+  stream.close();
+
+  ASSERT_TRUE(stream.connect());
+  ASSERT_TRUE(waitForConnectionCallback());
+  ASSERT_TRUE(server_->write(client_fd_, packet, sizeof(packet), written));
+  ASSERT_TRUE(stream.read(buf, sizeof(buf), read));
+  EXPECT_EQ(sizeof(packet), read);
+  EXPECT_TRUE(std::equal(packet, packet + sizeof(packet), buf));
 }
 
 TEST_F(StreamTest, read_rtde_data_package)
